@@ -1,0 +1,4 @@
+# ShellCheck configuration for the bash template.
+# Target bash (all scripts use #!/usr/bin/env bash), warning-and-up gate in CI.
+shell=bash
+external-sources=true
