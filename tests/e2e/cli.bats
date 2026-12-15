@@ -88,7 +88,9 @@ vault_env() {
 }
 
 @test "UC-BASH-N1 closed stdout is a runtime error, never fake success" {
-	run bash -c "'$CTL' version >&-"
+	# Run the script with bash directly: a Rust `env` (uutils coreutils, Ubuntu 26.04)
+	# reopens a closed stdout on /dev/null before it starts bash, so the write succeeds.
+	run bash -c "bash '$CTL' version >&-"
 	[ "$status" -eq 1 ]
 }
 
