@@ -13,7 +13,8 @@ while [ "$#" -gt 0 ]; do
 	case "$1" in
 	--prefix)
 		[ "$#" -ge 2 ] || {
-			printf 'error: --prefix requires a value\n' >&2; exit 2
+			printf 'error: --prefix requires a value\n' >&2
+			exit 2
 		}
 		PREFIX="$2"
 		shift 2
