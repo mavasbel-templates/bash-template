@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# bash-composition: install entry. Idempotent; writes a receipt for uninstall.
+# install entry (outside the runtime hexagon). Idempotent; writes a receipt for uninstall.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -37,11 +37,32 @@ LIB_DIR="$PREFIX/lib/bash-template"
 BIN_DIR="$PREFIX/bin"
 RECEIPT="$LIB_DIR/receipt"
 
-mkdir -p "$LIB_DIR/bin" "$LIB_DIR/lib" "$BIN_DIR"
-install -m 0755 "$ROOT/bin/bashctl" "$LIB_DIR/bin/bashctl"
-install -m 0644 "$ROOT/lib/common.sh" "$LIB_DIR/lib/common.sh"
-ln -sfn "$LIB_DIR/bin/bashctl" "$BIN_DIR/bashctl"
+# Every installed file, relative to the repository and to $LIB_DIR.
+FILES=(
+	bin/bashctl
+	lib/core.sh
+	lib/ports.sh
+	lib/composition.sh
+	lib/adapters/locale_properties.sh
+	lib/adapters/locale_embedded.sh
+	lib/adapters/secrets_envfile.sh
+	lib/adapters/secrets_vault_shape.sh
+	locales/en.properties
+	locales/es.properties
+)
 
-printf '%s\n' "$BIN_DIR/bashctl" "$LIB_DIR/bin/bashctl" "$LIB_DIR/lib/common.sh" >"$RECEIPT"
+mkdir -p "$LIB_DIR/bin" "$LIB_DIR/lib/adapters" "$LIB_DIR/locales" "$BIN_DIR"
+: >"$RECEIPT"
+for file in "${FILES[@]}"; do
+	mode=0644
+	if [ "$file" = bin/bashctl ]; then
+		mode=0755
+	fi
+	install -m "$mode" "$ROOT/$file" "$LIB_DIR/$file"
+	printf '%s\n' "$LIB_DIR/$file" >>"$RECEIPT"
+done
+ln -sfn "$LIB_DIR/bin/bashctl" "$BIN_DIR/bashctl"
+printf '%s\n' "$BIN_DIR/bashctl" >>"$RECEIPT"
+
 printf 'installed bashctl into %s\n' "$PREFIX"
 printf 'add %s to PATH if needed\n' "$BIN_DIR"

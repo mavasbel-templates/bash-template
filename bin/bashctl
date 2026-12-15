@@ -1,53 +1,98 @@
 #!/usr/bin/env bash
-# bash-ctl: inbound adapter. Contract: UC-BASH-01 / UC-BASH-N1.
-# Exit codes: 0 ok, 1 runtime error, 2 usage error.
+# bashctl: inbound adapter (CLI). Parses arguments, reaches the core through
+# LocalePort and SecretsPort, and maps errors to exit codes:
+# 0 success, 1 runtime error, 2 bad input, 3 missing resource or dependency, 4 denied.
+# Every user-facing string is a LocalePort key. Sourcing this file defines the
+# functions without running main (used by tests/component).
 set -euo pipefail
 
-SELF="${BASH_SOURCE[0]}"
-while [ -L "$SELF" ]; do
-	target="$(readlink "$SELF")"
-	case "$target" in
-	/*) SELF="$target" ;;
-	*) SELF="$(dirname "$SELF")/$target" ;;
+readonly BASHCTL_VERSION=0.1.0
+
+bashctl_root() {
+	# Resolves symlinks (installed layout links <prefix>/bin/bashctl) and prints
+	# the directory holding bin/, lib/ and locales/.
+	local self="${BASH_SOURCE[0]}" target
+	while [ -L "$self" ]; do
+		target="$(readlink "$self")"
+		case "$target" in
+		/*) self="$target" ;;
+		*) self="${self%/*}/$target" ;;
+		esac
+	done
+	case "$self" in
+	*/*) ;;
+	*) self="./$self" ;;
 	esac
-done
-SELF_DIR="$(cd "$(dirname "$SELF")" && pwd)"
-# Installed layout puts lib/ beside bin/; source layout puts lib/ at ../lib.
-if [ -f "$SELF_DIR/../lib/common.sh" ]; then
-	# shellcheck source=../lib/common.sh
-	. "$SELF_DIR/../lib/common.sh"
-else
-	printf 'error: common.sh not found beside %s\n' "$SELF_DIR" >&2
-	exit 1
-fi
-
-usage() {
-	cat <<'EOF'
-usage: bashctl <command> [options]
-
-commands:
-  greet --name <name>   print a greeting
-  version               print the template version
-
-exit codes:
-  0 success
-  1 runtime error
-  2 usage error
-EOF
+	(cd "${self%/*}/.." && pwd)
 }
 
-cmd_greet() {
-	local name=""
-	local have_name=0
+BASHCTL_ROOT="$(bashctl_root)"
+if [ ! -f "$BASHCTL_ROOT/lib/composition.sh" ]; then
+	# Nothing is wired yet, so this one message cannot go through LocalePort.
+	printf 'error: lib/composition.sh not found under %s\n' "$BASHCTL_ROOT" >&2
+	exit 1
+fi
+# shellcheck source=../lib/composition.sh
+. "$BASHCTL_ROOT/lib/composition.sh"
+
+cli_locale_failure() {
+	# Reports a LocalePort failure through the fallback (embedded) adapter.
+	local key message line impl="$LOCALE_IMPL"
+	case "$LOCALE_ERROR" in
+	missing_key) key=error.translation_missing ;;
+	malformed) key=error.bundle_malformed ;;
+	*) key=error.placeholder_missing ;;
+	esac
+	LOCALE_IMPL="$LOCALE_FALLBACK_IMPL"
+	locale_translate message "$CORE_DEFAULT_TAG" "$key" "detail=$LOCALE_ERROR_DETAIL"
+	locale_translate line "$CORE_DEFAULT_TAG" error.line "message=$message"
+	LOCALE_IMPL="$impl"
+	printf '%s\n' "$line" >&2
+}
+
+cli_text() {
+	# usage: cli_text <outvar> <key> [name=value...]; translated in CLI_TAG
+	local rc=0
+	locale_translate "$1" "$CLI_TAG" "${@:2}" || rc=$?
+	if [ "$rc" -ne 0 ]; then
+		cli_locale_failure
+	fi
+	return "$rc"
+}
+
+cli_say() {
+	# usage: cli_say <key> [name=value...]; prints the translation on stdout
+	local text
+	cli_text text "$@" || return
+	printf '%s\n' "$text"
+}
+
+cli_fail() {
+	# usage: cli_fail <exit-code> <key> [name=value...]; prints "error: ..." on stderr
+	local code="$1" message line
+	shift
+	cli_text message "$@" || return
+	cli_text line error.line "message=$message" || return
+	printf '%s\n' "$line" >&2
+	return "$code"
+}
+
+cli_greet() {
+	local name="" have_name=0 lang="" have_lang=0 tag=""
 	while [ "$#" -gt 0 ]; do
 		case "$1" in
-		--name)
+		--name | --lang)
 			if [ "$#" -lt 2 ]; then
-				ctl_die "$CTL_EXIT_USAGE" "--name requires a value"
+				cli_fail "$CORE_EXIT_BAD_INPUT" error.option_value "option=$1"
 				return
 			fi
-			name="$2"
-			have_name=1
+			if [ "$1" = --name ]; then
+				name="$2"
+				have_name=1
+			else
+				lang="$2"
+				have_lang=1
+			fi
 			shift 2
 			;;
 		--name=*)
@@ -55,36 +100,111 @@ cmd_greet() {
 			have_name=1
 			shift
 			;;
+		--lang=*)
+			lang="${1#--lang=}"
+			have_lang=1
+			shift
+			;;
 		--help | -h)
-			usage
-			return "$CTL_EXIT_OK"
+			cli_say usage.text
+			return
 			;;
 		*)
-			ctl_die "$CTL_EXIT_USAGE" "unknown option: $1"
+			cli_fail "$CORE_EXIT_BAD_INPUT" error.unknown_option "option=$1"
 			return
 			;;
 		esac
 	done
+	if [ "$have_lang" -eq 1 ]; then
+		core_normalize_tag tag "$lang" || tag=""
+		if [ -z "$tag" ]; then
+			cli_fail "$CORE_EXIT_BAD_INPUT" error.invalid_locale "tag=$lang"
+			return
+		fi
+		locale_negotiate CLI_TAG "$tag"
+	fi
 	if [ "$have_name" -eq 0 ]; then
-		ctl_die "$CTL_EXIT_USAGE" "missing required option --name"
+		cli_fail "$CORE_EXIT_BAD_INPUT" error.missing_option "option=--name"
 		return
 	fi
-	ctl_greet "$name"
+	if ! core_valid_name name "$name"; then
+		cli_fail "$CORE_EXIT_BAD_INPUT" error.blank_name
+		return
+	fi
+	cli_say greet.hello "name=$name"
 }
 
-main() {
+cli_secret() {
+	local name value="" masked rc=0
 	if [ "$#" -eq 0 ]; then
-		ctl_die "$CTL_EXIT_USAGE" "missing command (try --help)"
+		cli_fail "$CORE_EXIT_BAD_INPUT" error.missing_command
+		return
+	fi
+	case "$1" in
+	check) shift ;;
+	--help | -h)
+		cli_say usage.text
+		return
+		;;
+	*)
+		cli_fail "$CORE_EXIT_BAD_INPUT" error.unknown_command "command=secret $1"
+		return
+		;;
+	esac
+	if [ "$#" -eq 0 ]; then
+		cli_fail "$CORE_EXIT_BAD_INPUT" error.missing_argument "argument=name"
+		return
+	fi
+	case "$1" in
+	-*)
+		cli_fail "$CORE_EXIT_BAD_INPUT" error.unknown_option "option=$1"
+		return
+		;;
+	esac
+	name="$1"
+	shift
+	if [ "$#" -gt 0 ]; then
+		cli_fail "$CORE_EXIT_BAD_INPUT" error.unknown_option "option=$1"
+		return
+	fi
+	secret_get value "$name" || rc=$?
+	if [ "$rc" -ne 0 ]; then
+		cli_fail "$rc" "error.secret_$SECRETS_ERROR" "detail=$SECRETS_ERROR_DETAIL"
+		return
+	fi
+	core_mask masked "$value"
+	cli_say secret.masked "name=$name" "masked=$masked"
+}
+
+cli_dispatch() {
+	# usage: cli_dispatch <command> [args...]; needs wired ports and CLI_TAG
+	if [ "$#" -eq 0 ]; then
+		cli_fail "$CORE_EXIT_BAD_INPUT" error.missing_command
 		return
 	fi
 	local command="$1"
 	shift
 	case "$command" in
-	greet) cmd_greet "$@" ;;
-	version) printf 'bash-template 0.1.0\n' ;;
-	--help | -h | help) usage ;;
-	*) ctl_die "$CTL_EXIT_USAGE" "unknown command: $command" ;;
+	greet) cli_greet "$@" ;;
+	secret) cli_secret "$@" ;;
+	version) cli_say version.line "version=$BASHCTL_VERSION" ;;
+	--help | -h | help) cli_say usage.text ;;
+	*) cli_fail "$CORE_EXIT_BAD_INPUT" error.unknown_command "command=$command" ;;
 	esac
 }
 
-main "$@"
+main() {
+	local rc=0
+	composition_wire "$BASHCTL_ROOT" || rc=$?
+	CLI_TAG="$CORE_DEFAULT_TAG"
+	locale_negotiate CLI_TAG "$COMPOSITION_TAG"
+	if [ "$rc" -ne 0 ]; then
+		cli_fail "$rc" "$COMPOSITION_ERROR" "value=$COMPOSITION_ERROR_VALUE"
+		return
+	fi
+	cli_dispatch "$@"
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+	main "$@"
+fi

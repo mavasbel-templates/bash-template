@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# bash-composition: uninstall entry. Removes exactly what setup.sh recorded.
+# uninstall entry (outside the runtime hexagon). Removes exactly what setup.sh recorded.
 set -euo pipefail
 
 PREFIX="${PREFIX:-$HOME/.local}"
@@ -48,5 +48,5 @@ while IFS= read -r path; do
 done <"$RECEIPT"
 
 rm -f -- "$RECEIPT"
-rmdir "$LIB_DIR/bin" "$LIB_DIR/lib" "$LIB_DIR" 2>/dev/null || true
+rmdir "$LIB_DIR/bin" "$LIB_DIR/lib/adapters" "$LIB_DIR/lib" "$LIB_DIR/locales" "$LIB_DIR" 2>/dev/null || true
 printf 'uninstalled bashctl from %s\n' "$PREFIX"

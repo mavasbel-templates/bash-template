@@ -9,10 +9,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y bats shellcheck shfmt
-      - run: bats --version && shellcheck --version && shfmt --version
-      - run: bash -n bin/bashctl setup.sh uninstall.sh lib/common.sh
-      - run: shellcheck -S warning bin/bashctl setup.sh uninstall.sh lib/common.sh
-      - run: shfmt -d bin/bashctl setup.sh uninstall.sh lib/common.sh
-      - run: bats tests
+      - run: sudo apt-get update && sudo apt-get install -y bats shellcheck shfmt jq
+      - run: bats --version && shellcheck --version && shfmt --version && jq --version
+      - run: for f in bin/bashctl setup.sh uninstall.sh scripts/check_secrets.sh lib/*.sh lib/adapters/*.sh; do bash -n "$f"; done
+      - run: shellcheck -S warning bin/bashctl setup.sh uninstall.sh scripts/check_secrets.sh lib/*.sh lib/adapters/*.sh tests/*/*.bats
+      - run: shfmt -d .
+      - run: bats tests/unit
+      - run: bats tests/component
+      - run: bats tests/live
+      - run: bats tests/e2e
       - run: bash scripts/check_secrets.sh
