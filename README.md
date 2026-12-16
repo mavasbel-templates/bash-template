@@ -81,12 +81,17 @@ bats tests/e2e        # bin/bashctl as a process, install round-trip
 ## Gates
 
 ```sh
-for f in bin/bashctl setup.sh uninstall.sh scripts/check_secrets.sh lib/*.sh lib/adapters/*.sh; do bash -n "$f"; done
-shellcheck -S warning bin/bashctl setup.sh uninstall.sh scripts/check_secrets.sh lib/*.sh lib/adapters/*.sh tests/*/*.bats
+for f in bin/bashctl setup.sh uninstall.sh scripts/check_secrets.sh scripts/ci_tools.sh lib/*.sh lib/adapters/*.sh; do bash -n "$f"; done
+shellcheck -S warning bin/bashctl setup.sh uninstall.sh scripts/check_secrets.sh scripts/ci_tools.sh lib/*.sh lib/adapters/*.sh tests/*/*.bats
 shfmt -d .
 bats -r tests
 bash scripts/check_secrets.sh
 ```
+
+Tool versions: shfmt 3.15.0, shellcheck 0.12.0, bats-core 1.14.0, jq 1.8.2.
+CI (`ubuntu-26.04`) installs exactly these with `bash scripts/ci_tools.sh`, which
+verifies each download against a pinned SHA-256 and installs into
+`$HOME/.local/bin` (Linux x86_64 only).
 
 Mutation testing is exempt and coverage is not measured for this template; the
 negative scenarios in every tier carry the checks.
